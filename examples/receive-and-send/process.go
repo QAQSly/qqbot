@@ -20,29 +20,29 @@ type Processor struct {
 type RawString []byte
 
 func (r RawString) MarshalJSON() ([]byte, error) {
-    // 直接返回字符串，不进行Base64编码
-    return []byte(`"` + string(r) + `"`), nil
+	// 直接返回字符串，不进行Base64编码
+	return []byte(`"` + string(r) + `"`), nil
 }
 
 // 创建一个自定义结构实现 APIMessage 接口
 type CustomRichMediaMessage struct {
-    MsgID    string                 `json:"msg_id,omitempty"`
-    MsgType  int                    `json:"msg_type,omitempty"`
-    Content  string                 `json:"content,omitempty"`
-    Media    map[string]interface{} `json:"media,omitempty"`
-    Timestamp int64                 `json:"timestamp,omitempty"`
+	MsgID     string                 `json:"msg_id,omitempty"`
+	MsgType   int                    `json:"msg_type,omitempty"`
+	Content   string                 `json:"content,omitempty"`
+	Media     map[string]interface{} `json:"media,omitempty"`
+	Timestamp int64                  `json:"timestamp,omitempty"`
 }
 
 func (m *CustomRichMediaMessage) GetEventID() string {
-    return m.MsgID
+	return m.MsgID
 }
 
 func (m *CustomRichMediaMessage) GetSendType() dto.SendType {
-    return dto.RichMedia // 返回 2
+	return dto.RichMedia // 返回 2
 }
 
 func containsDouyinLink(text string) bool {
-    return strings.Contains(text, "v.douyin.com")
+	return strings.Contains(text, "v.douyin.com")
 }
 
 // ProcessChannelMessage is a function to process message
@@ -107,95 +107,104 @@ func genErrMessage(data dto.Message, err error) *dto.MessageToCreate {
 
 // ProcessGroupMessage 回复群消息
 func (p Processor) ProcessGroupMessage(input string, data *dto.WSGroupATMessageData) error {
-    log.Printf("【调试】收到群消息，开始处理。群：%s， 用户：%s， 内容：%s", data.GroupID, data.Author.Username, input)
-    // =================douyin 解析=========================
-     if containsDouyinLink(input) {
-        videoInfo, err := ParseDouyinLink(input)
-        if err != nil {
-            // 解析失败，发送错误提示
-            log.Printf("解析抖音链接失败: %v", err)
-            errMsg := &dto.MessageToCreate{
-                Content:   fmt.Sprintf("解析抖音链接失败: %v", err),
-                MsgID:     data.ID,
-                Timestamp: time.Now().UnixMilli(),
-            }
-            // 发送错误信息
-            return p.sendGroupReply(context.Background(), data.GroupID, errMsg)
-        }
+	log.Printf("【调试】收到群消息，开始处理。群：%s， 用户：%s， 内容：%s", data.GroupID, data.Author.Username, input)
 
-        // 解析成功，构造并发送视频信息
-        // replyContent := fmt.Sprintf(
-        //     "解析到抖音视频：\n🎬 标题：%s\n👤 作者：%s\n",
-        //     videoInfo.Data.Title,
-        //     videoInfo.Data.Author,
-        //     // videoInfo.Data.VideoURL,
-        // )
-        baseURL := "https://api.sgroup.qq.com" // QQ开放平台API基础地址，请确认无误
-        fullURL := baseURL + "/v2/groups/" + data.GroupID + "/files"
-        log.Printf("【上传调试】完整请求URL: %s", fullURL)
-         uploadReq := map[string]interface{}{
-            "file_type":      2, // 2代表视频
-            "url":           videoInfo.Data.VideoURL, // 抖音MP4直链
-            "srv_send_msg":  false, // 设为false，我们先获取file_info用于后续发送
-        }
-        // 使用 Transport 方法调用
-        respData, err := p.api.Transport(
-            context.Background(),
-            "POST",
-            fullURL,
-            uploadReq,
-        )
-        if err != nil {
-            log.Printf("调用上传文件接口失败: %v", err)
-            return err
-        }
+	// =================douyin 解析=========================
+	if containsDouyinLink(input) {
+		videoInfo, err := ParseDouyinLink(input)
+		if err != nil {
+			// 解析失败，发送错误提示
+			log.Printf("解析抖音链接失败: %v", err)
+			errMsg := &dto.MessageToCreate{
+				Content:   fmt.Sprintf("解析抖音链接失败: %v", err),
+				MsgID:     data.ID,
+				Timestamp: time.Now().UnixMilli(),
+			}
+			return p.sendGroupReply(context.Background(), data.GroupID, errMsg)
+		}
 
-        // 解析上传接口响应
-        var uploadResp struct {
-            FileUUID string `json:"file_uuid"`
-            FileInfo string `json:"file_info"` // 核心字段
-            TTL      int    `json:"ttl"`
-            ID       string `json:"id"`
-        }
-        if err := json.Unmarshal(respData, &uploadResp); err != nil {
-            log.Printf("解析上传接口响应失败: %v", err)
-            return err
-        }
-        log.Printf("文件上传成功，file_info: %s, 有效期剩余: %d秒", uploadResp.FileInfo, uploadResp.TTL)
-        // replyMsg := &dto.MessageToCreate{
-        //     Content:   replyContent,
-        //     MsgID:     data.ID,
-        //     Timestamp: time.Now().UnixMilli(),
-        // }
-         // ========== 3. 使用 file_info 发送富媒体群消息 ==========
-        // 构造富媒体消息
-        // msg := &dto.MessageToCreate{
-        //     Media: &dto.MediaInfo{
-        //     FileInfo: RawString(uploadResp.FileInfo), // 关键：file_info 转为字节切片
-        // },
-        //     MsgID:     data.ID,
-        //     Content:   fmt.Sprintf("抖音视频：%s - %s", videoInfo.Data.Title, videoInfo.Data.Author), // 可选，同时发送文字
-        //     Timesta
-        //     mp: time.Now().UnixMilli(),
-        // }
-        // 使用自定义结构
-customMsg := &CustomRichMediaMessage{
-    MsgID:    data.ID,
-    MsgType:  7,
-    Content:  fmt.Sprintf("抖音视频：%s - %s", videoInfo.Data.Title, videoInfo.Data.Author),
-    Timestamp: time.Now().UnixMilli(),
-    Media: map[string]interface{}{
-        "file_info": uploadResp.FileInfo,
-    },
-}
+		// 1. 上传文件到QQ平台
+		baseURL := "https://api.sgroup.qq.com"
+		uploadURL := baseURL + "/v2/groups/" + data.GroupID + "/files"
+		log.Printf("【上传调试】完整请求URL: %s", uploadURL)
 
+		uploadReq := map[string]interface{}{
+			"file_type":    2,                       // 2代表视频
+			"url":          videoInfo.Data.VideoURL, // 抖音MP4直链
+			"srv_send_msg": false,                   // 设为false，我们先获取file_info
+		}
 
-    // ... 其他字段
+		respData, err := p.api.Transport(
+			context.Background(),
+			"POST",
+			uploadURL,
+			uploadReq,
+		)
+		if err != nil {
+			log.Printf("调用上传文件接口失败: %v", err)
+			return err
+		}
 
-        // 关键：发送解析结果，并直接返回，不再执行后面的默认回复
-        return p.sendGroupReply(context.Background(), data.GroupID, customMsg)
-    }
-    //============================================
+		// 解析上传接口响应
+		var uploadResp struct {
+			FileUUID string `json:"file_uuid"`
+			FileInfo string `json:"file_info"`
+			TTL      int    `json:"ttl"`
+			ID       string `json:"id"`
+		}
+		if err := json.Unmarshal(respData, &uploadResp); err != nil {
+			log.Printf("解析上传接口响应失败: %v", err)
+			return err
+		}
+
+		log.Printf("文件上传成功，file_info: %s, 有效期剩余: %d秒", uploadResp.FileInfo, uploadResp.TTL)
+
+		// 2. 使用正确的API发送消息
+		// 构造富媒体消息
+		// msg := &dto.MessageToCreate{
+		// 	MsgID:     data.ID,
+		// 	Content:   fmt.Sprintf("抖音视频：%s - %s", videoInfo.Data.Title, videoInfo.Data.Author),
+		// 	Timestamp: time.Now().UnixMilli(),
+		// 	Media: &dto.MediaInfo{
+		// 		FileInfo: []byte(uploadResp.FileInfo),
+		// 	},
+		// }
+
+		// 3. 发送消息（使用正确的API）
+		// 注意：这里应该调用发送消息的API，而不是上传文件的API
+		// 假设 p.api.PostGroupMessage 是发送消息的方法
+		// 或者使用 p.api.Transport 调用正确的 endpoint
+
+		// 正确的发送消息URL
+		sendMsgURL := baseURL + "/v2/groups/" + data.GroupID + "/messages"
+
+		// 构造发送消息的请求体
+		sendMsgReq := map[string]interface{}{
+			"msg_id":    data.ID,
+			"content":   fmt.Sprintf("抖音视频：%s - %s", videoInfo.Data.Title, videoInfo.Data.Author),
+			"timestamp": time.Now().UnixMilli(),
+			"media": map[string]interface{}{
+				"file_info": uploadResp.FileInfo,
+			},
+		}
+
+		// 发送消息
+		_, err = p.api.Transport(
+			context.Background(),
+			"POST",
+			sendMsgURL,
+			sendMsgReq,
+		)
+		if err != nil {
+			log.Printf("发送消息失败: %v", err)
+			return err
+		}
+
+		log.Printf("抖音视频消息发送成功")
+		return nil
+	}
+
+	// 默认回复处理
 	msg := generateDemoMessage(input, dto.Message(*data))
 	if err := p.sendGroupReply(context.Background(), data.GroupID, msg); err != nil {
 		_ = p.sendGroupReply(context.Background(), data.GroupID, genErrMessage(dto.Message(*data), err))
